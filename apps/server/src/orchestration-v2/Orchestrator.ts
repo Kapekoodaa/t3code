@@ -4189,6 +4189,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    // No parent keeps the bytes from before subagent lineage: parent null, relationship null,
+    // root is this thread, and agentRole is omitted even when the command names one.
+    let lineage: OrchestrationV2AppThread["lineage"];
+    if (command.parentThreadId === undefined) {
+      lineage = {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: command.threadId,
+        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+      };
+    } else {
+      const parentThreadId = command.parentThreadId;
+      const parent = yield* findThread(parentThreadId);
+      if (parent === null || parent.deletedAt !== null || parent.projectId !== command.projectId) {
+        const reason =
+          parent === null
+            ? "does not exist"
+            : parent.deletedAt !== null
+              ? "is deleted"
+              : "is in another project";
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Parent thread ${parentThreadId} ${reason}.`,
+        });
+      }
+      lineage = {
+        parentThreadId,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.lineage.rootThreadId,
+        ...(command.agentRole === undefined ? {} : { agentRole: command.agentRole }),
+        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+      };
+    }
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4211,12 +4245,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
-      },
+      lineage,
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,

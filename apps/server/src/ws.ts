@@ -68,6 +68,7 @@ import {
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
+  MISSION_CONTROL_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
@@ -125,6 +126,7 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as MissionControl from "./missionControl/MissionControlService.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1562,6 +1564,7 @@ export const layerWsRpc = (
       const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
       const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      const missionControl = yield* MissionControl.MissionControlService;
       const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -2153,6 +2156,13 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [MISSION_CONTROL_WS_METHODS.listLiveThreads]: (input) =>
+          missionControl.listLiveThreads(input),
+        [MISSION_CONTROL_WS_METHODS.inspectThreadDiff]: (input) =>
+          missionControl.inspectThreadDiff(input),
+        [MISSION_CONTROL_WS_METHODS.spawnSubagent]: (input) => missionControl.spawnSubagent(input),
+        [MISSION_CONTROL_WS_METHODS.messageThread]: (input) => missionControl.messageThread(input),
+        [MISSION_CONTROL_WS_METHODS.controlThread]: (input) => missionControl.controlThread(input),
         [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
           threadManagement
             .searchThread(input)
@@ -3977,6 +3987,7 @@ export const layer = Layer.unwrap(
               reportProfiles,
               readSettingsClient(url.value),
             ).pipe(
+              Layer.provide(MissionControl.layer),
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),

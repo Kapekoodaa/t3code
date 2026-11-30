@@ -294,6 +294,20 @@ import {
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
+  MISSION_CONTROL_WS_METHODS,
+  MissionControlControlThreadInput,
+  MissionControlControlThreadResult,
+  MissionControlInspectThreadDiffInput,
+  MissionControlInspectThreadDiffResult,
+  MissionControlListLiveThreadsInput,
+  MissionControlListLiveThreadsResult,
+  MissionControlMessageThreadInput,
+  MissionControlMessageThreadResult,
+  MissionControlRpcError,
+  MissionControlSpawnSubagentInput,
+  MissionControlSpawnSubagentResult,
+} from "./missionControl.ts";
+import {
   ProjectCreateNewInput,
   ProjectCreateNewResult,
   ProjectCreateFromThreadInput,
@@ -2287,6 +2301,44 @@ const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.la
   error: Schema.Union([OrchestrationV2ThreadLaunchError, EnvironmentAuthorizationError]),
 });
 
+const MissionControlRpcErrorSchema = Schema.Union([
+  MissionControlRpcError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsMissionControlListLiveThreadsRpc = Rpc.make(MISSION_CONTROL_WS_METHODS.listLiveThreads, {
+  payload: MissionControlListLiveThreadsInput,
+  success: MissionControlListLiveThreadsResult,
+  error: MissionControlRpcErrorSchema,
+});
+
+const WsMissionControlInspectThreadDiffRpc = Rpc.make(
+  MISSION_CONTROL_WS_METHODS.inspectThreadDiff,
+  {
+    payload: MissionControlInspectThreadDiffInput,
+    success: MissionControlInspectThreadDiffResult,
+    error: MissionControlRpcErrorSchema,
+  },
+);
+
+const WsMissionControlSpawnSubagentRpc = Rpc.make(MISSION_CONTROL_WS_METHODS.spawnSubagent, {
+  payload: MissionControlSpawnSubagentInput,
+  success: MissionControlSpawnSubagentResult,
+  error: MissionControlRpcErrorSchema,
+});
+
+const WsMissionControlMessageThreadRpc = Rpc.make(MISSION_CONTROL_WS_METHODS.messageThread, {
+  payload: MissionControlMessageThreadInput,
+  success: MissionControlMessageThreadResult,
+  error: MissionControlRpcErrorSchema,
+});
+
+const WsMissionControlControlThreadRpc = Rpc.make(MISSION_CONTROL_WS_METHODS.controlThread, {
+  payload: MissionControlControlThreadInput,
+  success: MissionControlControlThreadResult,
+  error: MissionControlRpcErrorSchema,
+});
+
 const WsOrchestrationV2SubscribeShellRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
   payload: OrchestrationV2RpcSchemas.subscribeShell.input,
   success: OrchestrationV2RpcSchemas.subscribeShell.output,
@@ -2771,6 +2823,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,
+  WsMissionControlListLiveThreadsRpc,
+  WsMissionControlInspectThreadDiffRpc,
+  WsMissionControlSpawnSubagentRpc,
+  WsMissionControlMessageThreadRpc,
+  WsMissionControlControlThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
