@@ -13230,5 +13230,21 @@
   "9a0d4e2bbb72187d": "Чтобы взять блок, нажмите Пробел или Enter. Перемещайте его стрелками, отпустите Пробелом или Enter, отмените клавишей Escape.",
   "e4ed2fe1630d8098": "{item} над {target}.",
   "b0fd34adb523d69c": "{item} перемещён на место {target}.",
-  "f8dbc1bf18416476": "{item} снова на своём месте."
+  "f8dbc1bf18416476": "{item} снова на своём месте.",
+  "cb3bb2afa01377cc": "Live Desktop",
+  "b4319b39eb38a287": "View and control the selected environment’s desktop. Starting a session shares that display with desktop-enabled agents.",
+  "97454d681c8a0714": "Connect to an environment to view its desktop.",
+  "4d112d1a13bb1c47": "Target display",
+  "dfae24ddc03016f8": "Desktop stream disconnected. Stop and restart the session to reconnect.",
+  "0f4cab8e57da42aa": "No actions yet",
+  "a78b8db0cce33b06": "Action round trip: {latency} ms",
+  "925640041b2487e8": "Agent desktop",
+  "9fb29a509e6bba44": "Live desktop display",
+  "bce53f3e09900999": "Stop desktop",
+  "49c87578feb5c8e5": "Start desktop",
+  "fb2725c620a69220": "Choose a display and start a desktop session. Physical input pauses agent control.",
+  "07898a4bfb6de934": "Resume agent",
+  "94a9e8d1cd78e800": "Pause / Take control",
+  "378155ba76bd2f36": "Manual interaction",
+  "949c99c94788c87d": "Live Desktop"
 }

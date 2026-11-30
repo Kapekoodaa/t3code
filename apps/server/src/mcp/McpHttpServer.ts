@@ -21,6 +21,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  DesktopSessionError,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -36,6 +37,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DesktopService from "../desktop/DesktopService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
@@ -109,6 +111,13 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import {
+  DesktopActBatchTool,
+  DesktopActToolkit,
+  DesktopObserveTool,
+  DesktopObserveToolkit,
+} from "./toolkits/desktop/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -856,7 +865,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 
 interface ImageToolResult {
   readonly screenshot: {
-    readonly mimeType: "image/png";
+    readonly mimeType: "image/png" | "image/jpeg";
     readonly data: string;
     readonly width: number;
     readonly height: number;
@@ -1020,6 +1029,52 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isDesktopSessionError = Schema.is(DesktopSessionError);
+
+const desktopFailureText = (error: unknown) => {
+  if (isDesktopSessionError(error) || isOrchestratorMcpFailure(error)) return error.message;
+  return parameterValidationMessage(error) ?? "Desktop request failed.";
+};
+
+const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
+  const desktop = yield* DesktopService.DesktopService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(DesktopObserveToolkit);
+  yield* registerImageTool(
+    DesktopObserveTool,
+    (payload) =>
+      built
+        .handle("desktop_observe", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DesktopService.DesktopService, desktop),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "observe",
+    desktopFailureText,
+  );
+});
+
+const registerDesktopAct = Effect.fn("McpHttpServer.registerDesktopAct")(function* () {
+  const desktop = yield* DesktopService.DesktopService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(DesktopActToolkit);
+  yield* registerImageTool(
+    DesktopActBatchTool,
+    (payload) =>
+      built
+        .handle("desktop_act_batch", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DesktopService.DesktopService, desktop),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "act",
+    desktopFailureText,
+  );
+});
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1574,6 +1629,11 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+const layerDesktopToolkit = Layer.mergeAll(
+  imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
+  imageToolRegistration(registerDesktopAct(), DesktopHandlers.layerAct),
+);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1619,6 +1679,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerDesktopToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
 );

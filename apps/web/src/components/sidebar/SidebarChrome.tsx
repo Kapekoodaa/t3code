@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  MonitorIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -308,6 +314,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       <SidebarThreadUndoNotice />
+      <SidebarUtilityItem
+        icon={<MonitorIcon />}
+        label={gt("Live Desktop")}
+        onClick={() => {
+          closeMobileSidebar();
+          void navigate({ to: "/desktop" });
+        }}
+      />
       <SidebarUpdatePill />
     </SidebarMenu>
   );

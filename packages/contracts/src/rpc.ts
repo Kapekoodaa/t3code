@@ -102,6 +102,18 @@ import {
   FilesystemBrowseError,
 } from "./filesystem.ts";
 import {
+  DesktopActBatchInput,
+  DesktopCaptureInput,
+  DesktopCursorEvent,
+  DesktopFrame,
+  DesktopListDisplaysResult,
+  DesktopSession,
+  DesktopSessionError,
+  DesktopSessionRef,
+  DesktopSetHumanOverrideInput,
+  DesktopStartSessionInput,
+} from "./desktop.ts";
+import {
   WorkspaceFoldersError,
   TaskFolder,
   TaskFolderError,
@@ -751,6 +763,15 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  desktopListDisplays: "desktop.listDisplays",
+  desktopStartSession: "desktop.startSession",
+  desktopStopSession: "desktop.stopSession",
+  desktopActBatch: "desktop.actBatch",
+  desktopCaptureFrame: "desktop.captureFrame",
+  desktopSetHumanOverride: "desktop.setHumanOverride",
+  desktopCursorMoved: "desktop.cursorMoved",
+  desktopSubscribeFrames: "desktop.subscribeFrames",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2507,6 +2528,58 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const desktopError = Schema.Union([DesktopSessionError, EnvironmentAuthorizationError]);
+
+const WsDesktopListDisplaysRpc = Rpc.make(WS_METHODS.desktopListDisplays, {
+  payload: Schema.Struct({}),
+  success: DesktopListDisplaysResult,
+  error: desktopError,
+});
+
+const WsDesktopStartSessionRpc = Rpc.make(WS_METHODS.desktopStartSession, {
+  payload: DesktopStartSessionInput,
+  success: DesktopSession,
+  error: desktopError,
+});
+
+const WsDesktopStopSessionRpc = Rpc.make(WS_METHODS.desktopStopSession, {
+  payload: DesktopSessionRef,
+  success: DesktopSessionRef,
+  error: desktopError,
+});
+
+const WsDesktopActBatchRpc = Rpc.make(WS_METHODS.desktopActBatch, {
+  payload: DesktopActBatchInput,
+  success: DesktopFrame,
+  error: desktopError,
+});
+
+const WsDesktopCaptureFrameRpc = Rpc.make(WS_METHODS.desktopCaptureFrame, {
+  payload: DesktopCaptureInput,
+  success: DesktopFrame,
+  error: desktopError,
+});
+
+const WsDesktopSetHumanOverrideRpc = Rpc.make(WS_METHODS.desktopSetHumanOverride, {
+  payload: DesktopSetHumanOverrideInput,
+  success: Schema.Struct({ humanOverride: Schema.Boolean }),
+  error: desktopError,
+});
+
+const WsDesktopCursorMovedRpc = Rpc.make(WS_METHODS.desktopCursorMoved, {
+  payload: DesktopSessionRef,
+  success: DesktopCursorEvent,
+  error: desktopError,
+  stream: true,
+});
+
+const WsDesktopSubscribeFramesRpc = Rpc.make(WS_METHODS.desktopSubscribeFrames, {
+  payload: DesktopSessionRef,
+  success: DesktopFrame,
+  error: desktopError,
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2752,6 +2825,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsDesktopListDisplaysRpc,
+  WsDesktopStartSessionRpc,
+  WsDesktopStopSessionRpc,
+  WsDesktopActBatchRpc,
+  WsDesktopCaptureFrameRpc,
+  WsDesktopSetHumanOverrideRpc,
+  WsDesktopCursorMovedRpc,
+  WsDesktopSubscribeFramesRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,

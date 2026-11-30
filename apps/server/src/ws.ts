@@ -265,6 +265,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
+import * as DesktopService from "./desktop/DesktopService.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -1643,6 +1644,7 @@ export const layerWsRpc = (
       const hostResources = yield* HostResources.HostResources;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
+      const desktop = yield* DesktopService.DesktopService;
       const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
@@ -3869,6 +3871,14 @@ export const layerWsRpc = (
               Stream.concat(Stream.make(latest), changes),
             ),
           ),
+        [WS_METHODS.desktopListDisplays]: () => desktop.listDisplays,
+        [WS_METHODS.desktopStartSession]: (input) => desktop.startSession(input),
+        [WS_METHODS.desktopStopSession]: (input) => desktop.stopSession(input),
+        [WS_METHODS.desktopActBatch]: (input) => desktop.actBatch(input),
+        [WS_METHODS.desktopCaptureFrame]: (input) => desktop.captureFrame(input),
+        [WS_METHODS.desktopSetHumanOverride]: (input) => desktop.setHumanOverride(input),
+        [WS_METHODS.desktopCursorMoved]: (input) => desktop.cursorEvents(input.sessionId),
+        [WS_METHODS.desktopSubscribeFrames]: (input) => desktop.frames(input.sessionId),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =

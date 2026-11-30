@@ -1,4 +1,5 @@
 import { startFileDrag } from "./methods/fileDrag.ts";
+import { closeDesktopCursor, updateDesktopCursor } from "./methods/desktopCursor.ts";
 import * as Effect from "effect/Effect";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
@@ -97,6 +98,8 @@ import {
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* ipc.handle(updateDesktopCursor);
+  yield* Effect.addFinalizer(() => closeDesktopCursor);
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();
 

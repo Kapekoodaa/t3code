@@ -105,6 +105,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Desktop input injection moves the pointer on this machine.
+  [WS_METHODS.desktopStartSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopStopSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopActBatch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopSetHumanOverride]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

@@ -252,6 +252,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
+  [WS_METHODS.desktopListDisplays]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopStartSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopStopSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopActBatch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopCaptureFrame]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopSetHumanOverride]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopCursorMoved]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopSubscribeFrames]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

@@ -274,6 +274,14 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.desktopListDisplays]: "desktop",
+  [WS_METHODS.desktopStartSession]: "desktop",
+  [WS_METHODS.desktopStopSession]: "desktop",
+  [WS_METHODS.desktopActBatch]: "desktop",
+  [WS_METHODS.desktopCaptureFrame]: "desktop",
+  [WS_METHODS.desktopSetHumanOverride]: "desktop",
+  [WS_METHODS.desktopCursorMoved]: "desktop",
+  [WS_METHODS.desktopSubscribeFrames]: "desktop",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
