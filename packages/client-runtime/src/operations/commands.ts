@@ -100,8 +100,6 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
-  readonly parentThreadId?: ThreadId;
-  readonly agentRole?: string;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -521,8 +519,6 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
-    ...(input.parentThreadId === undefined ? {} : { parentThreadId: input.parentThreadId }),
-    ...(input.agentRole === undefined ? {} : { agentRole: input.agentRole }),
   });
 });
 

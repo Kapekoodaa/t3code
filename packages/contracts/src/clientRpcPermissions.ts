@@ -14,7 +14,6 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
-import { MISSION_CONTROL_WS_METHODS } from "./missionControl.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -106,13 +105,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
-  // Listing and reading a diff are the same read as orchestration.getFullThreadDiff.
-  [MISSION_CONTROL_WS_METHODS.listLiveThreads]: AuthOrchestrationReadScope,
-  [MISSION_CONTROL_WS_METHODS.inspectThreadDiff]: AuthOrchestrationReadScope,
-  // Spawning, messaging, and controlling a thread run it, as orchestration.dispatchCommand does.
-  [MISSION_CONTROL_WS_METHODS.spawnSubagent]: AuthOrchestrationOperateScope,
-  [MISSION_CONTROL_WS_METHODS.messageThread]: AuthOrchestrationOperateScope,
-  [MISSION_CONTROL_WS_METHODS.controlThread]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

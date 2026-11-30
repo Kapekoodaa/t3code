@@ -419,14 +419,6 @@
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
     },
-    "./state/mission-control": {
-      "types": "./src/state/missionControl.ts",
-      "default": "./src/state/missionControl.ts"
-    },
-    "./missionControl": {
-      "types": "./src/state/missionControl.ts",
-      "default": "./src/state/missionControl.ts"
-    },
     "./state/thread-activity-announcement": {
       "types": "./src/state/threadActivityAnnouncement.ts",
       "default": "./src/state/threadActivityAnnouncement.ts"

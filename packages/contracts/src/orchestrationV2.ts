@@ -194,8 +194,6 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
-  /** Set when this thread was spawned as a subagent. Omitted on older threads. */
-  agentRole: Schema.optional(Schema.String),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -3359,10 +3357,6 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
-    /** When set, this thread is a subagent of that thread in the same project. */
-    parentThreadId: Schema.optional(ThreadId),
-    /** Stored on lineage only when `parentThreadId` is set. */
-    agentRole: Schema.optional(Schema.String),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
