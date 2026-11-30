@@ -77,6 +77,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -263,6 +264,12 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import {
+  LiveChildSync,
+  LiveSidebarToolbar,
+  SidebarNestedChildren,
+} from "./mission-control/dashboard/sidebarLive";
+import { groupSubagentChildren, subagentChildKey } from "./mission-control/dashboard/liveTileModel";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -3399,6 +3406,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
+              <LiveSidebarToolbar threads={threads} />
+            </div>
+            <LiveChildSync threads={threads} />
           </SidebarGroup>
         }
       >
@@ -3559,6 +3570,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   )}
                 >
                   {(() => {
+                    const childrenByParent = groupSubagentChildren(threads);
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -3577,7 +3589,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         : isCard
                           ? "card"
                           : "slim";
-                      return (
+                      const row = (
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
@@ -3667,6 +3679,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
                         />
+                      );
+                      const nested = childrenByParent.get(
+                        subagentChildKey(thread.environmentId, thread.id),
+                      );
+                      if (nested === undefined || nested.length === 0) return row;
+                      return (
+                        <Fragment key={threadKey}>
+                          {row}
+                          <SidebarNestedChildren threads={nested} onOpen={navigateToThread} />
+                        </Fragment>
                       );
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);

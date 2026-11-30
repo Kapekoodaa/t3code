@@ -93,6 +93,7 @@ import {
 } from "../../state/session";
 import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
+import { ShowLiveToggle } from "../mission-control/dashboard/sidebarLive";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -1780,6 +1781,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
               >
+                <ShowLiveToggle
+                  environmentId={thread.environmentId}
+                  projectId={thread.projectId}
+                  threadId={thread.id}
+                />
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
@@ -1991,6 +1997,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
               >
+                <ShowLiveToggle
+                  environmentId={thread.environmentId}
+                  projectId={thread.projectId}
+                  threadId={thread.id}
+                />
                 <span
                   className={cn(
                     isWokeStatus && statusInSlot && !pendingSync
@@ -2300,6 +2311,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
+            <ShowLiveToggle
+              environmentId={thread.environmentId}
+              projectId={thread.projectId}
+              threadId={thread.id}
+            />
             <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
