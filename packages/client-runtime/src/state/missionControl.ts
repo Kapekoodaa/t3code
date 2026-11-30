@@ -40,8 +40,18 @@ const StoredLiveThreadState = Schema.Struct({
   masterThreadId: Schema.NullOr(ThreadId),
 });
 
+const StoredLiveThreadWire = Schema.Struct({
+  liveThreadIds: Schema.Array(ThreadId),
+  selectedForMasterThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  selectedForMasterIds: Schema.optional(Schema.Array(ThreadId)),
+  masterThreadId: Schema.NullOr(ThreadId),
+  masterDockWidth: Schema.optional(Schema.Number),
+  masterDockCollapsed: Schema.optional(Schema.Boolean),
+});
+
 const storedCodec = Schema.fromJsonString(Schema.toCodecJson(StoredLiveThreadState));
-const decodeStored = Schema.decodeEffect(storedCodec);
+const wireCodec = Schema.fromJsonString(Schema.toCodecJson(StoredLiveThreadWire));
+const decodeWire = Schema.decodeEffect(wireCodec);
 const encodeStored = Schema.encodeEffect(storedCodec);
 
 export interface LiveThreadState {
@@ -240,7 +250,14 @@ export function makeMissionControlStore(
   const supervisionByHandle = new WeakMap<MissionControlSupervision, SupervisionInternal>();
 
   const decodeState = Effect.fn("MissionControlStore.decodeState")(function* (raw: string) {
-    return yield* decodeStored(raw).pipe(Effect.orElseSucceed(() => EMPTY_LIVE_THREAD_STATE));
+    const wire = yield* decodeWire(raw).pipe(Effect.option);
+    if (Option.isNone(wire)) return EMPTY_LIVE_THREAD_STATE;
+    const selected = wire.value.selectedForMasterThreadIds ?? wire.value.selectedForMasterIds ?? [];
+    return {
+      liveThreadIds: wire.value.liveThreadIds,
+      selectedForMasterThreadIds: selected,
+      masterThreadId: wire.value.masterThreadId,
+    };
   });
 
   const ensureRef = Effect.fn("MissionControlStore.ensureRef")(function* (key: string) {

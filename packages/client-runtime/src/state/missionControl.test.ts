@@ -191,6 +191,28 @@ describe("mission control state", () => {
       });
     }),
   );
+
+  it.effect("reads a browser blob that uses selectedForMasterIds", () =>
+    Effect.gen(function* () {
+      const records = new Map<string, string>();
+      records.set(
+        missionControlStorageKey(env, project),
+        JSON.stringify({
+          liveThreadIds: [threadA],
+          selectedForMasterIds: [threadA],
+          masterThreadId: threadB,
+          masterDockWidth: 400,
+          masterDockCollapsed: true,
+        }),
+      );
+      const store = makeMissionControlStore(memoryPersistence(records));
+      expect(yield* provide(store)(readLiveThreadState(env, project))).toMatchObject({
+        liveThreadIds: [threadA],
+        selectedForMasterThreadIds: [threadA],
+        masterThreadId: threadB,
+      });
+    }),
+  );
 });
 
 describe("mission control supervision", () => {

@@ -15,19 +15,18 @@ import {
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import {
-  decodeLiveThreadState,
+  EMPTY_LIVE_THREAD_STATE,
   MASTER_DOCK_WIDTH_STEP,
   MAX_MASTER_DOCK_WIDTH,
   MIN_MASTER_DOCK_WIDTH,
-  missionControlStorageKey,
-  readMissionControlRaw,
+  readLiveThreadState,
   selectForMaster,
   setMasterDockCollapsed,
   setMasterDockWidth,
   setMasterThread,
-  subscribeLocalStorageKey,
+  subscribeLiveThreadState,
   type LiveThreadState,
 } from "../liveThreadClient";
 import {
@@ -37,6 +36,8 @@ import {
   formatSyncSelectedPrompt,
   overlappingDiffPaths,
   type MasterDiffSnapshot,
+  type ReviewThreadSection,
+  type SyncThreadSection,
 } from "./masterQuickActions";
 
 const NEW_COORDINATOR_VALUE = "__t3_new_coordinator__";
@@ -79,13 +80,11 @@ export interface MasterHarnessDockProps {
 }
 
 function useMissionControlState(environmentId: string, projectId: string): LiveThreadState {
-  const key = missionControlStorageKey(environmentId, projectId);
-  const serialized = useSyncExternalStore(
-    (onStoreChange) => subscribeLocalStorageKey(key, onStoreChange),
-    () => readMissionControlRaw(key),
-    () => null,
+  return useSyncExternalStore(
+    (onStoreChange) => subscribeLiveThreadState(environmentId, projectId, onStoreChange),
+    () => readLiveThreadState(environmentId, projectId),
+    () => EMPTY_LIVE_THREAD_STATE,
   );
-  return decodeLiveThreadState(serialized);
 }
 
 function threadById(
@@ -160,7 +159,7 @@ export function MasterHarnessDock({
       ? await captureCall(() => onCreateCoordinator({ title: gt("Master harness") }))
       : {
           ok: true as const,
-          value: { threadId: `coordinator-${crypto.randomUUID()}` },
+          value: { threadId: `coordinator-${randomUUID()}` },
         };
     pendingRef.current = false;
     if (!created.ok) {
@@ -188,7 +187,7 @@ export function MasterHarnessDock({
     }
     pendingRef.current = true;
     setPendingAction("review");
-    const sections = [];
+    const sections: ReviewThreadSection[] = [];
     for (const threadId of selectedLiveIds) {
       const thread = threadById(threads, threadId);
       const outcome = await captureCall(() => onInspectDiff(threadId));
@@ -219,7 +218,7 @@ export function MasterHarnessDock({
       onListLiveThreads({ environmentId, projectId, threadIds: selectedLiveIds }),
     );
     const collected: { threadId: string; paths: string[] }[] = [];
-    const threadSections = [];
+    const threadSections: SyncThreadSection[] = [];
     for (const threadId of selectedLiveIds) {
       const thread = threadById(threads, threadId);
       const diff = await captureCall(() => onInspectDiff(threadId));

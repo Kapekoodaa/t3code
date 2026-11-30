@@ -1,27 +1,64 @@
-import * as Schema from "effect/Schema";
-
-import {
-  readLocalStorageValue,
-  subscribeLocalStorageKey,
-  writeLocalStorageValue,
-} from "~/hooks/useLocalStorage";
+/**
+ * Persisted live-dashboard membership for one environment and project.
+ * The key is `mission-control:${environmentId}:${projectId}`.
+ * `clearLiveThreads` drops live ids and the master selection, and keeps `masterThreadId`.
+ */
 
 export const DEFAULT_MASTER_DOCK_WIDTH = 360;
 export const MIN_MASTER_DOCK_WIDTH = 280;
 export const MAX_MASTER_DOCK_WIDTH = 640;
 export const MASTER_DOCK_WIDTH_STEP = 16;
 
-const LiveThreadStateSchema = Schema.Struct({
-  liveThreadIds: Schema.Array(Schema.String),
-  selectedForMasterIds: Schema.Array(Schema.String),
-  masterThreadId: Schema.NullOr(Schema.String),
-  masterDockWidth: Schema.Number,
-  masterDockCollapsed: Schema.Boolean,
-});
+export interface LiveThreadState {
+  readonly liveThreadIds: readonly string[];
+  readonly selectedForMasterIds: readonly string[];
+  readonly masterThreadId: string | null;
+  readonly masterDockWidth: number;
+  readonly masterDockCollapsed: boolean;
+}
 
-export type LiveThreadState = typeof LiveThreadStateSchema.Type;
+export interface LiveThreadStreamMessage {
+  readonly id: string;
+  readonly role: string;
+  readonly text: string;
+}
 
-const defaultLiveThreadState: LiveThreadState = {
+export interface LiveThreadStreamTool {
+  readonly id: string;
+  readonly label: string;
+  readonly detail: string;
+}
+
+export interface LiveThreadStreamApproval {
+  readonly requestId: string;
+  readonly requestKind: string;
+  readonly detail: string;
+}
+
+export interface LiveThreadStreamDiffFile {
+  readonly path: string;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface LiveThreadStreamDiff {
+  readonly id: string;
+  readonly label: string;
+  readonly files: readonly LiveThreadStreamDiffFile[];
+}
+
+export interface LiveThreadStreamSnapshot {
+  readonly messages: readonly LiveThreadStreamMessage[];
+  readonly tools: readonly LiveThreadStreamTool[];
+  readonly approvals: readonly LiveThreadStreamApproval[];
+  readonly diffs: readonly LiveThreadStreamDiff[];
+}
+
+export interface LiveThreadStreamSource {
+  subscribe(threadId: string, listener: (snapshot: LiveThreadStreamSnapshot) => void): () => void;
+}
+
+export const EMPTY_LIVE_THREAD_STATE: LiveThreadState = {
   liveThreadIds: [],
   selectedForMasterIds: [],
   masterThreadId: null,
@@ -29,8 +66,34 @@ const defaultLiveThreadState: LiveThreadState = {
   masterDockCollapsed: false,
 };
 
-export function missionControlStorageKey(environmentId: string, projectId: string): string {
+export const EMPTY_LIVE_THREAD_STREAM: LiveThreadStreamSnapshot = {
+  messages: [],
+  tools: [],
+  approvals: [],
+  diffs: [],
+};
+
+const stateCache = new Map<string, LiveThreadState>();
+const stateListeners = new Map<string, Set<() => void>>();
+const streamCache = new Map<string, LiveThreadStreamSnapshot>();
+const streamListeners = new Map<string, Set<() => void>>();
+
+function liveThreadStorageKey(environmentId: string, projectId: string): string {
   return `mission-control:${environmentId}:${projectId}`;
+}
+
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function sameState(left: LiveThreadState, right: LiveThreadState): boolean {
+  return (
+    left.masterThreadId === right.masterThreadId &&
+    left.masterDockCollapsed === right.masterDockCollapsed &&
+    left.masterDockWidth === right.masterDockWidth &&
+    sameIds(left.liveThreadIds, right.liveThreadIds) &&
+    sameIds(left.selectedForMasterIds, right.selectedForMasterIds)
+  );
 }
 
 function clampMasterDockWidth(width: number): number {
@@ -38,100 +101,106 @@ function clampMasterDockWidth(width: number): number {
   return Math.min(MAX_MASTER_DOCK_WIDTH, Math.max(MIN_MASTER_DOCK_WIDTH, Math.round(width)));
 }
 
-function normalizeLiveThreadState(state: LiveThreadState): LiveThreadState {
-  const masterDockWidth = clampMasterDockWidth(state.masterDockWidth);
-  if (masterDockWidth === state.masterDockWidth) return state;
-  return { ...state, masterDockWidth };
+function asIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
 }
 
-export function readMissionControlRaw(key: string): string | null {
-  if (typeof window === "undefined") return null;
+function parseState(raw: string | null): LiveThreadState {
+  if (raw === null) return EMPTY_LIVE_THREAD_STATE;
   try {
-    return window.localStorage.getItem(key);
+    const parsed = JSON.parse(raw) as {
+      liveThreadIds?: unknown;
+      selectedForMasterIds?: unknown;
+      selectedForMasterThreadIds?: unknown;
+      masterThreadId?: unknown;
+      masterDockWidth?: unknown;
+      masterDockCollapsed?: unknown;
+    };
+    const masterThreadId = typeof parsed.masterThreadId === "string" ? parsed.masterThreadId : null;
+    const selected = asIdList(parsed.selectedForMasterIds ?? parsed.selectedForMasterThreadIds);
+    const width =
+      typeof parsed.masterDockWidth === "number"
+        ? clampMasterDockWidth(parsed.masterDockWidth)
+        : DEFAULT_MASTER_DOCK_WIDTH;
+    return {
+      liveThreadIds: asIdList(parsed.liveThreadIds),
+      selectedForMasterIds: selected,
+      masterThreadId,
+      masterDockWidth: width,
+      masterDockCollapsed: parsed.masterDockCollapsed === true,
+    };
   } catch {
-    return null;
+    return EMPTY_LIVE_THREAD_STATE;
   }
 }
 
-const decodeLiveThreadStateJson = Schema.decodeSync(Schema.fromJsonString(LiveThreadStateSchema));
-
-export function decodeLiveThreadState(serialized: string | null): LiveThreadState {
-  if (serialized === null) return defaultLiveThreadState;
-  try {
-    return normalizeLiveThreadState(decodeLiveThreadStateJson(serialized));
-  } catch {
-    return defaultLiveThreadState;
-  }
+function readCachedState(environmentId: string, projectId: string): LiveThreadState {
+  const key = liveThreadStorageKey(environmentId, projectId);
+  const cached = stateCache.get(key);
+  if (cached) return cached;
+  const parsed = parseState(globalThis.localStorage?.getItem(key) ?? null);
+  stateCache.set(key, parsed);
+  return parsed;
 }
 
-export function readLiveThreadState(environmentId: string, projectId: string): LiveThreadState {
-  return normalizeLiveThreadState(
-    readLocalStorageValue(
-      missionControlStorageKey(environmentId, projectId),
-      defaultLiveThreadState,
-      LiveThreadStateSchema,
-    ),
+function emitState(key: string) {
+  const listeners = stateListeners.get(key);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
+function writeState(
+  environmentId: string,
+  projectId: string,
+  next: LiveThreadState,
+): LiveThreadState {
+  const key = liveThreadStorageKey(environmentId, projectId);
+  const current = readCachedState(environmentId, projectId);
+  if (sameState(current, next)) return current;
+  stateCache.set(key, next);
+  globalThis.localStorage?.setItem(
+    key,
+    JSON.stringify({
+      liveThreadIds: next.liveThreadIds,
+      selectedForMasterIds: next.selectedForMasterIds,
+      selectedForMasterThreadIds: next.selectedForMasterIds,
+      masterThreadId: next.masterThreadId,
+      masterDockWidth: next.masterDockWidth,
+      masterDockCollapsed: next.masterDockCollapsed,
+    }),
   );
+  emitState(key);
+  return next;
 }
 
-export { subscribeLocalStorageKey };
-
-function uniqueIds(ids: readonly string[]): string[] {
+function unique(ids: readonly string[]): string[] {
   const seen = new Set<string>();
   const next: string[] = [];
   for (const id of ids) {
-    if (seen.has(id)) continue;
+    if (id.length === 0 || seen.has(id)) continue;
     seen.add(id);
     next.push(id);
   }
   return next;
 }
 
-function sameIds(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
+export function readLiveThreadState(environmentId: string, projectId: string): LiveThreadState {
+  return readCachedState(environmentId, projectId);
 }
 
-function commitLiveThreadState(
+export function subscribeLiveThreadState(
   environmentId: string,
   projectId: string,
-  current: LiveThreadState,
-  next: LiveThreadState,
-): LiveThreadState {
-  if (
-    next.masterThreadId === current.masterThreadId &&
-    next.masterDockCollapsed === current.masterDockCollapsed &&
-    next.masterDockWidth === current.masterDockWidth &&
-    sameIds(next.liveThreadIds, current.liveThreadIds) &&
-    sameIds(next.selectedForMasterIds, current.selectedForMasterIds)
-  ) {
-    return current;
-  }
-  writeLocalStorageValue(
-    missionControlStorageKey(environmentId, projectId),
-    {
-      liveThreadIds: [...next.liveThreadIds],
-      selectedForMasterIds: [...next.selectedForMasterIds],
-      masterThreadId: next.masterThreadId,
-      masterDockWidth: next.masterDockWidth,
-      masterDockCollapsed: next.masterDockCollapsed,
-    },
-    defaultLiveThreadState,
-    LiveThreadStateSchema,
-  );
-  return next;
-}
-
-function updateLiveThreadState(
-  environmentId: string,
-  projectId: string,
-  change: (state: LiveThreadState) => LiveThreadState,
-): LiveThreadState {
-  const current = readLiveThreadState(environmentId, projectId);
-  return commitLiveThreadState(environmentId, projectId, current, change(current));
+  listener: () => void,
+): () => void {
+  const key = liveThreadStorageKey(environmentId, projectId);
+  const listeners = stateListeners.get(key) ?? new Set();
+  listeners.add(listener);
+  stateListeners.set(key, listeners);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function toggleLiveThread(
@@ -139,15 +208,14 @@ export function toggleLiveThread(
   projectId: string,
   threadId: string,
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => {
-    if (state.liveThreadIds.includes(threadId)) {
-      return {
-        ...state,
-        liveThreadIds: state.liveThreadIds.filter((id) => id !== threadId),
-        selectedForMasterIds: state.selectedForMasterIds.filter((id) => id !== threadId),
-      };
-    }
-    return { ...state, liveThreadIds: [...state.liveThreadIds, threadId] };
+  const current = readCachedState(environmentId, projectId);
+  const live = current.liveThreadIds.includes(threadId)
+    ? current.liveThreadIds.filter((id) => id !== threadId)
+    : [...current.liveThreadIds, threadId];
+  return writeState(environmentId, projectId, {
+    ...current,
+    liveThreadIds: live,
+    selectedForMasterIds: current.selectedForMasterIds.filter((id) => live.includes(id)),
   });
 }
 
@@ -156,69 +224,70 @@ export function setLiveThreads(
   projectId: string,
   threadIds: readonly string[],
 ): LiveThreadState {
-  const liveThreadIds = uniqueIds(threadIds);
-  const live = new Set(liveThreadIds);
-  return updateLiveThreadState(environmentId, projectId, (state) => ({
-    ...state,
+  const current = readCachedState(environmentId, projectId);
+  const liveThreadIds = unique(threadIds);
+  return writeState(environmentId, projectId, {
+    ...current,
     liveThreadIds,
-    selectedForMasterIds: state.selectedForMasterIds.filter((id) => live.has(id)),
-  }));
+    selectedForMasterIds: current.selectedForMasterIds.filter((id) => liveThreadIds.includes(id)),
+  });
 }
 
-/** Keeps the current live order and appends running ids that are not already live. */
 export function showAllRunning(
   environmentId: string,
   projectId: string,
   runningThreadIds: readonly string[],
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => ({
-    ...state,
-    liveThreadIds: uniqueIds([...state.liveThreadIds, ...runningThreadIds]),
-  }));
+  const current = readCachedState(environmentId, projectId);
+  const liveThreadIds = unique([...current.liveThreadIds, ...runningThreadIds]);
+  return writeState(environmentId, projectId, { ...current, liveThreadIds });
 }
 
-/** Drops live ids and selected-for-master ids. Keeps masterThreadId and dock layout. */
 export function clearLiveThreads(environmentId: string, projectId: string): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => ({
-    ...state,
+  const current = readCachedState(environmentId, projectId);
+  return writeState(environmentId, projectId, {
+    ...current,
     liveThreadIds: [],
     selectedForMasterIds: [],
-  }));
+  });
 }
 
-/** Reorders the current live ids. Ids that are not live are ignored. Missing live ids stay at the end. */
 export function reorderLiveThreads(
   environmentId: string,
   projectId: string,
-  threadIds: readonly string[],
+  orderedIds: readonly string[],
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => {
-    const live = new Set(state.liveThreadIds);
-    const next = uniqueIds(threadIds).filter((id) => live.has(id));
-    const placed = new Set(next);
-    for (const id of state.liveThreadIds) {
-      if (!placed.has(id)) next.push(id);
-    }
-    return { ...state, liveThreadIds: next };
-  });
+  const current = readCachedState(environmentId, projectId);
+  const live = new Set(current.liveThreadIds);
+  const next = unique(orderedIds).filter((id) => live.has(id));
+  const placed = new Set(next);
+  for (const id of current.liveThreadIds) {
+    if (!placed.has(id)) next.push(id);
+  }
+  return writeState(environmentId, projectId, { ...current, liveThreadIds: next });
 }
 
 export function selectForMaster(
   environmentId: string,
   projectId: string,
-  threadId: string,
+  threadIdOrIds: string | readonly string[],
   selected?: boolean,
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => {
-    const alreadySelected = state.selectedForMasterIds.includes(threadId);
-    const shouldSelect = selected ?? !alreadySelected;
-    if (shouldSelect === alreadySelected) return state;
-    return {
-      ...state,
-      selectedForMasterIds: shouldSelect
-        ? [...state.selectedForMasterIds, threadId]
-        : state.selectedForMasterIds.filter((id) => id !== threadId),
-    };
+  const current = readCachedState(environmentId, projectId);
+  if (typeof threadIdOrIds !== "string") {
+    return writeState(environmentId, projectId, {
+      ...current,
+      selectedForMasterIds: unique(threadIdOrIds),
+    });
+  }
+  const alreadySelected = current.selectedForMasterIds.includes(threadIdOrIds);
+  const shouldSelect = selected ?? !alreadySelected;
+  if (shouldSelect === alreadySelected) return current;
+  return writeState(environmentId, projectId, {
+    ...current,
+    selectedForMasterIds: shouldSelect
+      ? [...current.selectedForMasterIds, threadIdOrIds]
+      : current.selectedForMasterIds.filter((id) => id !== threadIdOrIds),
   });
 }
 
@@ -227,9 +296,8 @@ export function setMasterThread(
   projectId: string,
   threadId: string | null,
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) =>
-    state.masterThreadId === threadId ? state : { ...state, masterThreadId: threadId },
-  );
+  const current = readCachedState(environmentId, projectId);
+  return writeState(environmentId, projectId, { ...current, masterThreadId: threadId });
 }
 
 export function setMasterDockWidth(
@@ -238,9 +306,8 @@ export function setMasterDockWidth(
   width: number,
 ): LiveThreadState {
   const masterDockWidth = clampMasterDockWidth(width);
-  return updateLiveThreadState(environmentId, projectId, (state) =>
-    state.masterDockWidth === masterDockWidth ? state : { ...state, masterDockWidth },
-  );
+  const current = readCachedState(environmentId, projectId);
+  return writeState(environmentId, projectId, { ...current, masterDockWidth });
 }
 
 export function setMasterDockCollapsed(
@@ -248,21 +315,83 @@ export function setMasterDockCollapsed(
   projectId: string,
   collapsed: boolean,
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) =>
-    state.masterDockCollapsed === collapsed ? state : { ...state, masterDockCollapsed: collapsed },
-  );
+  const current = readCachedState(environmentId, projectId);
+  return writeState(environmentId, projectId, { ...current, masterDockCollapsed: collapsed });
 }
 
-/** Appends childThreadId only when parentThreadId is already in the live list. */
 export function noteChildSpawned(
   environmentId: string,
   projectId: string,
   parentThreadId: string,
   childThreadId: string,
 ): LiveThreadState {
-  return updateLiveThreadState(environmentId, projectId, (state) => {
-    if (!state.liveThreadIds.includes(parentThreadId)) return state;
-    if (state.liveThreadIds.includes(childThreadId)) return state;
-    return { ...state, liveThreadIds: [...state.liveThreadIds, childThreadId] };
+  const current = readCachedState(environmentId, projectId);
+  if (!current.liveThreadIds.includes(parentThreadId)) return current;
+  if (current.liveThreadIds.includes(childThreadId)) return current;
+  return writeState(environmentId, projectId, {
+    ...current,
+    liveThreadIds: [...current.liveThreadIds, childThreadId],
   });
+}
+
+function snapshotSignature(snapshot: LiveThreadStreamSnapshot): string {
+  return JSON.stringify(snapshot);
+}
+
+function emitStream(threadId: string) {
+  const listeners = streamListeners.get(threadId);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
+export function readLiveThreadStream(threadId: string): LiveThreadStreamSnapshot {
+  return streamCache.get(threadId) ?? EMPTY_LIVE_THREAD_STREAM;
+}
+
+export function subscribeLiveThreadStream(threadId: string, listener: () => void): () => void {
+  const listeners = streamListeners.get(threadId) ?? new Set();
+  listeners.add(listener);
+  streamListeners.set(threadId, listeners);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function subscribeLiveThreadStreams(
+  threadIds: readonly string[],
+  source: LiveThreadStreamSource,
+  listener: (threadId: string, snapshot: LiveThreadStreamSnapshot) => void,
+): () => void {
+  const stops = threadIds.map((threadId) =>
+    source.subscribe(threadId, (snapshot) => {
+      const previous = streamCache.get(threadId);
+      if (previous && snapshotSignature(previous) === snapshotSignature(snapshot)) return;
+      streamCache.set(threadId, snapshot);
+      listener(threadId, snapshot);
+      emitStream(threadId);
+    }),
+  );
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
+/** Drops the memory cache so the next read comes from localStorage. */
+export function rereadLiveThreadState(environmentId: string, projectId: string): LiveThreadState {
+  stateCache.delete(liveThreadStorageKey(environmentId, projectId));
+  return readCachedState(environmentId, projectId);
+}
+
+export function resetLiveThreadClientForTests(): void {
+  stateCache.clear();
+  streamCache.clear();
+  stateListeners.clear();
+  streamListeners.clear();
+  if (globalThis.localStorage === undefined) return;
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith("mission-control:")) keys.push(key);
+  }
+  for (const key of keys) localStorage.removeItem(key);
 }
