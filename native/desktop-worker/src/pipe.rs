@@ -4,7 +4,7 @@
 //! Unix: `/tmp/t3-desktop-<pid>.sock`.
 //! The process prints `pipe:<connect path>` and then serves.
 
-use crate::protocol::{encode_outgoing, read_frame, write_frame, OP_LIVE};
+use crate::protocol::{encode_outgoing, read_frame, OP_LIVE};
 use crate::session::{Capturer, Clock, Pointer, Worker};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{GenericNamespaced, ListenerOptions};
@@ -63,6 +63,15 @@ where
     K: Clock,
 {
     let mut writer = stream.try_clone()?;
+    let (write_tx, write_rx) = mpsc::sync_channel::<Vec<u8>>(2);
+    thread::spawn(move || -> io::Result<()> {
+        for bytes in write_rx {
+            writer.write_all(&bytes)?;
+            writer.flush()?;
+        }
+        Ok(())
+    });
+    worker.set_event_sender(Some(write_tx.clone()));
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut reader = BufReader::new(stream);
@@ -74,13 +83,12 @@ where
             }
         }
     });
-    loop {
+    let result = (|| { loop {
         match rx.recv_timeout(Duration::from_millis(8)) {
             Ok(Ok((opcode, body))) => {
                 for frame in worker.handle_frame(opcode, &body) {
-                    writer.write_all(&frame)?;
+                    write_tx.send(frame).map_err(|_| io::Error::other("desktop writer disconnected"))?;
                 }
-                writer.flush()?;
             }
             Ok(Err(err)) if err.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Ok(Err(err)) => return Err(err),
@@ -88,13 +96,15 @@ where
                 if let Some(live) = worker.pump_live() {
                     let (opcode, body) = encode_outgoing(0, OP_LIVE, &live)
                         .map_err(|err| io::Error::other(err.0))?;
-                    write_frame(&mut writer, opcode, &body)?;
-                    writer.flush()?;
+                    let bytes = crate::protocol::encode_frame(opcode, &body).map_err(|err| io::Error::other(err.0))?;
+                    write_tx.send(bytes).map_err(|_| io::Error::other("desktop writer disconnected"))?;
                 }
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
-    }
+    } })();
+    worker.set_event_sender(None);
+    result
 }
 
 #[cfg(test)]

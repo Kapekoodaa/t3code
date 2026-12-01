@@ -121,6 +121,7 @@ function DesktopStream({
 }) {
   const gt = useGT();
   const canvas = useRef<HTMLCanvasElement>(null);
+  const cursorMarker = useRef<HTMLDivElement>(null);
   const [telemetry, setTelemetry] = useState({ fps: 0, paused: session.humanOverride, title: "" });
   const [interactive, setInteractive] = useState(false);
   const [latency, setLatency] = useState<number | null>(null);
@@ -142,20 +143,29 @@ function DesktopStream({
     let since = performance.now();
     const overlay =
       environmentId === hostId ? window.desktopBridge?.updateDesktopCursor : undefined;
+    let hasCursorEvent = false;
+    const updateCursor = (x: number, y: number, paused: boolean) => {
+      const marker = cursorMarker.current;
+      if (marker) {
+        marker.style.left = `${(x / session.display.width) * 100}%`;
+        marker.style.top = `${(y / session.display.height) * 100}%`;
+        marker.hidden = x < 0 || y < 0 || x >= session.display.width || y >= session.display.height;
+      }
+      if (overlay) void overlay({ display: session.display, x, y, paused });
+    };
     const unsubscribeCursor = appAtomRegistry.subscribe(
       desktopCursors({ environmentId, input: { sessionId: session.sessionId } }),
       (result) => {
         if (!AsyncResult.isSuccess(result)) return;
         const cursor = result.value;
         if (cursor.humanOverride) pendingInput.current = [];
-        setTelemetry((current) => ({ ...current, paused: cursor.humanOverride }));
-        if (overlay)
-          void overlay({
-            display: session.display,
-            x: cursor.x,
-            y: cursor.y,
-            paused: cursor.humanOverride,
-          });
+        hasCursorEvent = true;
+        setTelemetry((current) =>
+          current.paused === cursor.humanOverride
+            ? current
+            : { ...current, paused: cursor.humanOverride },
+        );
+        updateCursor(cursor.x, cursor.y, cursor.humanOverride);
       },
     );
     const atom = desktopFrames({ environmentId, input: { sessionId: session.sessionId } });
@@ -181,13 +191,7 @@ function DesktopStream({
           count = 0;
           since = now;
         }
-        if (overlay)
-          void overlay({
-            display: session.display,
-            x: frame.cursorX,
-            y: frame.cursorY,
-            paused: frame.humanOverride,
-          });
+        if (!hasCursorEvent) updateCursor(frame.cursorX, frame.cursorY, frame.humanOverride);
         if (frame.skipped || !frame.imageBase64 || decoding) return;
         decoding = true;
         const bytes = Uint8Array.from(atob(frame.imageBase64), (char) => char.charCodeAt(0));
@@ -195,19 +199,10 @@ function DesktopStream({
           (bitmap) => {
             const target = canvas.current;
             if (!disposed && target) {
-              target.width = bitmap.width;
-              target.height = bitmap.height;
+              if (target.width !== bitmap.width) target.width = bitmap.width;
+              if (target.height !== bitmap.height) target.height = bitmap.height;
               const context = target.getContext("2d");
               context?.drawImage(bitmap, 0, 0);
-              if (context) {
-                const x = (frame.cursorX * bitmap.width) / frame.displayWidth;
-                const y = (frame.cursorY * bitmap.height) / frame.displayHeight;
-                context.strokeStyle = "#22d3ee";
-                context.lineWidth = 2;
-                context.beginPath();
-                context.arc(x, y, 9, 0, Math.PI * 2);
-                context.stroke();
-              }
             }
             bitmap.close();
             decoding = false;
@@ -285,99 +280,107 @@ function DesktopStream({
           {streamError}
         </p>
       ) : null}
-      <canvas
-        ref={canvas}
-        tabIndex={interactive ? 0 : -1}
-        aria-label={gt("Live desktop display")}
-        className="block h-auto w-full rounded-lg bg-black outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        width={session.display.width}
-        height={session.display.height}
-        onPointerDown={(event) => {
-          if (!interactive || event.button !== 0) return;
-          event.currentTarget.focus();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointerStart.current = desktopPoint(
-            event.clientX,
-            event.clientY,
-            event.currentTarget.getBoundingClientRect(),
-            session.display,
-          );
-        }}
-        onPointerCancel={() => {
-          pointerStart.current = null;
-        }}
-        onPointerUp={(event) => {
-          if (event.button !== 0) return;
-          const point = desktopPoint(
-            event.clientX,
-            event.clientY,
-            event.currentTarget.getBoundingClientRect(),
-            session.display,
-          );
-          const start = pointerStart.current;
-          pointerStart.current = null;
-          if (!point || !start) return;
-          if (Math.hypot(point.x - start.x, point.y - start.y) > 4)
-            void send([{ kind: "drag", ...start, x2: point.x, y2: point.y }]);
-          else void send([{ kind: "click", ...point }]);
-        }}
-        onWheel={(event) => {
-          if (!interactive) return;
-          const point = desktopPoint(
-            event.clientX,
-            event.clientY,
-            event.currentTarget.getBoundingClientRect(),
-            session.display,
-          );
-          if (point)
-            void send([
-              {
-                kind: "scroll",
-                ...point,
-                scrollX: Math.sign(event.deltaX) * 3,
-                scrollY: Math.sign(event.deltaY) * 3,
-              },
-            ]);
-        }}
-        onContextMenu={(event) => {
-          if (!interactive) return;
-          event.preventDefault();
-          const point = desktopPoint(
-            event.clientX,
-            event.clientY,
-            event.currentTarget.getBoundingClientRect(),
-            session.display,
-          );
-          if (point) void send([{ kind: "rightClick", ...point }]);
-        }}
-        onKeyDown={(event) => {
-          if (!interactive) return;
-          event.preventDefault();
-          if (event.key === "Escape") {
-            pendingInput.current = [];
-            void override({
-              environmentId,
-              input: { sessionId: session.sessionId, enabled: true },
-            });
-            return;
-          }
-          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)
-            void send([{ kind: "type", text: event.key }]);
-          else if (
-            [
-              "Enter",
-              "Tab",
-              "Backspace",
-              "Delete",
-              "ArrowUp",
-              "ArrowDown",
-              "ArrowLeft",
-              "ArrowRight",
-            ].includes(event.key)
-          )
-            void send([{ kind: "keyPress", key: event.key.replace("Arrow", "") }]);
-        }}
-      />
+      <div className="relative overflow-hidden rounded-lg">
+        <div
+          ref={cursorMarker}
+          aria-hidden="true"
+          className="pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary"
+          hidden
+        />
+        <canvas
+          ref={canvas}
+          tabIndex={interactive ? 0 : -1}
+          aria-label={gt("Live desktop display")}
+          className="block h-auto w-full rounded-lg bg-black outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          width={session.display.width}
+          height={session.display.height}
+          onPointerDown={(event) => {
+            if (!interactive || event.button !== 0) return;
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            pointerStart.current = desktopPoint(
+              event.clientX,
+              event.clientY,
+              event.currentTarget.getBoundingClientRect(),
+              session.display,
+            );
+          }}
+          onPointerCancel={() => {
+            pointerStart.current = null;
+          }}
+          onPointerUp={(event) => {
+            if (event.button !== 0) return;
+            const point = desktopPoint(
+              event.clientX,
+              event.clientY,
+              event.currentTarget.getBoundingClientRect(),
+              session.display,
+            );
+            const start = pointerStart.current;
+            pointerStart.current = null;
+            if (!point || !start) return;
+            if (Math.hypot(point.x - start.x, point.y - start.y) > 4)
+              void send([{ kind: "drag", ...start, x2: point.x, y2: point.y }]);
+            else void send([{ kind: "click", ...point }]);
+          }}
+          onWheel={(event) => {
+            if (!interactive) return;
+            const point = desktopPoint(
+              event.clientX,
+              event.clientY,
+              event.currentTarget.getBoundingClientRect(),
+              session.display,
+            );
+            if (point)
+              void send([
+                {
+                  kind: "scroll",
+                  ...point,
+                  scrollX: Math.sign(event.deltaX) * 3,
+                  scrollY: Math.sign(event.deltaY) * 3,
+                },
+              ]);
+          }}
+          onContextMenu={(event) => {
+            if (!interactive) return;
+            event.preventDefault();
+            const point = desktopPoint(
+              event.clientX,
+              event.clientY,
+              event.currentTarget.getBoundingClientRect(),
+              session.display,
+            );
+            if (point) void send([{ kind: "rightClick", ...point }]);
+          }}
+          onKeyDown={(event) => {
+            if (!interactive) return;
+            event.preventDefault();
+            if (event.key === "Escape") {
+              pendingInput.current = [];
+              void override({
+                environmentId,
+                input: { sessionId: session.sessionId, enabled: true },
+              });
+              return;
+            }
+            if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)
+              void send([{ kind: "type", text: event.key }]);
+            else if (
+              [
+                "Enter",
+                "Tab",
+                "Backspace",
+                "Delete",
+                "ArrowUp",
+                "ArrowDown",
+                "ArrowLeft",
+                "ArrowRight",
+              ].includes(event.key)
+            )
+              void send([{ kind: "keyPress", key: event.key.replace("Arrow", "") }]);
+          }}
+        />
+      </div>
     </>
   );
 }

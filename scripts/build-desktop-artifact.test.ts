@@ -176,6 +176,11 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     "monitor",
   );
   const appExecutableName = "t3code.exe";
+  yield* fs.makeDirectory(path.join(resourcesDir, "desktop-worker"), { recursive: true });
+  yield* fs.writeFileString(
+    path.join(resourcesDir, "desktop-worker/t3-desktop-worker.exe"),
+    "worker",
+  );
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
@@ -1426,6 +1431,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
           "resource-monitor/t3-resource-monitor.exe",
         ]);
+        yield* fs.remove(resourceMonitorPath, { recursive: true });
+        yield* fs.writeFileString(resourceMonitorPath, "monitor");
+        const workerPath = path.join(
+          fixture.packagedAppDir,
+          "resources/desktop-worker/t3-desktop-worker.exe",
+        );
+        yield* fs.remove(workerPath);
+        yield* fs.makeDirectory(workerPath);
+        const workerError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(workerError, WindowsPackagedPayloadValidationError);
+        assert.equal(workerError.reason, "desktop-worker-missing");
       }),
     ),
   );

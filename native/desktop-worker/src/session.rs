@@ -10,10 +10,11 @@ use crate::protocol::{
 };
 use crate::protocol::{decode_request, encode_frame, encode_outgoing};
 use crate::vision::{
-    next_jpeg_quality, prepare_view, FramePurpose, AGENT_QUALITY, LIVE_QUALITY,
+    next_jpeg_quality, prepare_view_if_changed, FramePurpose, AGENT_QUALITY, LIVE_QUALITY,
 };
 use image::RgbaImage;
 use std::time::{Duration, Instant};
+use std::sync::mpsc::{SyncSender, TrySendError};
 
 pub const AGENT_GRACE_MS: u64 = 50;
 pub const HUMAN_MOVE_PX: i32 = 4;
@@ -244,6 +245,7 @@ pub struct Worker<C, P, K> {
     capture_ready: bool,
     input_ready: bool,
     pending: Vec<Outgoing>,
+    event_sender: Option<SyncSender<Vec<u8>>>,
 }
 
 impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
@@ -260,6 +262,23 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
             capture_ready,
             input_ready: true,
             pending: Vec::new(),
+            event_sender: None,
+        }
+    }
+
+    pub fn set_event_sender(&mut self, sender: Option<SyncSender<Vec<u8>>>) {
+        self.event_sender = sender;
+    }
+
+    fn publish_cursor(&mut self, event: Outgoing) -> Result<(), WorkerError> {
+        if let Some(sender) = &self.event_sender {
+            match sender.try_send(pack(0, OP_ERROR, &event)) {
+                Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
+                Err(TrySendError::Disconnected(_)) => Err(WorkerError::input("desktop viewer disconnected")),
+            }
+        } else {
+            self.pending.push(event);
+            Ok(())
         }
     }
 
@@ -278,6 +297,7 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
     }
 
     pub fn pump_live(&mut self) -> Option<Outgoing> {
+        self.observe();
         let (enabled, fps, last_ms) = {
             let session = self.session.as_ref()?;
             (session.live_enabled, session.live_fps, session.last_live_ms)
@@ -452,8 +472,7 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
             ActionKind::Move | ActionKind::Click | ActionKind::DoubleClick | ActionKind::RightClick => {
                 self.ensure_local(&display, action.x, action.y)?;
                 let (x, y) = display.to_absolute(action.x, action.y);
-                self.pointer.move_abs(x, y).map_err(WorkerError::input)?;
-                self.note_agent(x, y);
+                self.move_to(&display, x, y)?;
                 match action.kind {
                     ActionKind::Click => self.pointer.button(MouseButton::Left, ButtonDir::Click).map_err(WorkerError::input)?,
                     ActionKind::DoubleClick => {
@@ -471,17 +490,17 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
                 self.ensure_local(&display, action.x2, action.y2)?;
                 let (x, y) = display.to_absolute(action.x, action.y);
                 let (x2, y2) = display.to_absolute(action.x2, action.y2);
-                self.pointer.move_abs(x, y).map_err(WorkerError::input)?;
+                self.move_to(&display, x, y)?;
                 self.pointer.button(MouseButton::Left, ButtonDir::Press).map_err(WorkerError::input)?;
-                self.pointer.move_abs(x2, y2).map_err(WorkerError::input)?;
-                self.pointer.button(MouseButton::Left, ButtonDir::Release).map_err(WorkerError::input)?;
-                self.note_agent(x2, y2);
+                let movement = self.move_to(&display, x2, y2);
+                let release = self.pointer.button(MouseButton::Left, ButtonDir::Release).map_err(WorkerError::input);
+                movement?;
+                release?;
             }
             ActionKind::Scroll => {
                 self.ensure_local(&display, action.x, action.y)?;
                 let (x, y) = display.to_absolute(action.x, action.y);
-                self.pointer.move_abs(x, y).map_err(WorkerError::input)?;
-                self.note_agent(x, y);
+                self.move_to(&display, x, y)?;
                 self.pointer.scroll(action.scroll_x, action.scroll_y).map_err(WorkerError::input)?;
             }
             ActionKind::Type => {
@@ -512,7 +531,9 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
         let title = self.capture.foreground_title().unwrap_or_default();
         let image = self.capture.grab(display.id).map_err(WorkerError::capture)?;
         let purpose_enum = if purpose == PURPOSE_AGENT { FramePurpose::Agent } else { FramePurpose::Live };
-        let prepared = prepare_view(&image, purpose_enum, ruler, quality).map_err(WorkerError::capture)?;
+        let previous = self.session.as_ref().and_then(|session|
+            if purpose == PURPOSE_AGENT { session.last_hash_agent } else { session.last_hash_live });
+        let prepared = prepare_view_if_changed(&image, purpose_enum, ruler, quality, previous).map_err(WorkerError::capture)?;
         let next_quality = next_jpeg_quality(quality, prepared.encode_ms, purpose_enum);
         let hash = prepared.hash;
         let width = prepared.image.width();
@@ -525,7 +546,7 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
                 session.last_hash_agent = Some(hash);
             } else {
                 session.last_hash_live = Some(hash);
-                session.live_quality = next_quality;
+                if !jpeg.is_empty() { session.live_quality = next_quality; }
             }
             session.window_title = title.clone();
             previous == Some(hash)
@@ -594,16 +615,51 @@ impl<C: Capturer, P: Pointer, K: Clock> Worker<C, P, K> {
             human_override: true,
             reason,
         };
-        self.pending.push(event);
+        let _ = self.publish_cursor(event);
     }
 
-    fn note_agent(&mut self, x: i32, y: i32) {
+    fn move_to(&mut self, display: &DisplayInfo, x: i32, y: i32) -> Result<(), WorkerError> {
+        let (start_x, start_y) = self.pointer.cursor().map_err(WorkerError::input)?;
+        let start_x = start_x.clamp(display.x, display.x + display.width as i32 - 1);
+        let start_y = start_y.clamp(display.y, display.y + display.height as i32 - 1);
+        let distance = f64::from(x - start_x).hypot(f64::from(y - start_y));
+        let steps = ((distance / 12.0).ceil() as u32).clamp(1, 12);
+        let mut previous = self.pointer.cursor().map_err(WorkerError::input)?;
+        for step in 1..=steps {
+            if step > 1 { self.clock.sleep_ms(8); }
+            self.observe();
+            let actual = self.pointer.cursor().map_err(WorkerError::input)?;
+            if step > 1 && ((actual.0 - previous.0).abs() > HUMAN_MOVE_PX || (actual.1 - previous.1).abs() > HUMAN_MOVE_PX) {
+                if let Some(session) = self.session.as_mut() {
+                    session.human_override = true;
+                    let (x, y) = local_point(&session.display, actual.0, actual.1);
+                    let event = Outgoing::Cursor { session_id: session.id, x, y, human_override: true, reason: 0 };
+                    self.publish_cursor(event)?;
+                }
+            }
+            if self.overridden() { return Err(WorkerError::human()); }
+            let progress = f64::from(step) / f64::from(steps);
+            let next_x = start_x + (f64::from(x - start_x) * progress).round() as i32;
+            let next_y = start_y + (f64::from(y - start_y) * progress).round() as i32;
+            self.pointer.move_abs(next_x, next_y).map_err(WorkerError::input)?;
+            previous = (next_x, next_y);
+            self.note_agent(next_x, next_y)?;
+        }
+        Ok(())
+    }
+
+    fn note_agent(&mut self, x: i32, y: i32) -> Result<(), WorkerError> {
         let now = self.clock.now_ms();
         if let Some(session) = self.session.as_mut() {
             session.last_agent = Some((x, y));
             session.last_seen = Some((x, y));
             session.grace_until = now.saturating_add(AGENT_GRACE_MS);
         }
+        if let Some(session) = &self.session {
+            let (x, y) = local_point(&session.display, x, y);
+            self.publish_cursor(Outgoing::Cursor { session_id: session.id, x, y, human_override: false, reason: 0 })?;
+        }
+        Ok(())
     }
 
     fn ensure_local(&self, display: &DisplayInfo, x: i32, y: i32) -> Result<(), WorkerError> {
@@ -771,6 +827,26 @@ mod tests {
     }
 
     #[test]
+    fn long_moves_travel_through_intermediate_points_and_publish_cursor_updates() {
+        let mut worker = worker();
+        let session_id = start(&mut worker);
+        let mut movement = Action::new(ActionKind::Move);
+        movement.x = 500;
+        movement.y = 300;
+        let (reply, events) = exchange(&mut worker, Request::ActBatch { session_id, actions: vec![movement] });
+        assert!(matches!(reply, Outgoing::Frame(_)));
+        let moves = worker.pointer.calls.iter().filter_map(|call| match call {
+            PointerCall::Move(x, y) => Some((*x, *y)), _ => None,
+        }).collect::<Vec<_>>();
+        assert!(moves.len() > 2, "movement must not teleport to its destination");
+        assert_eq!(moves.last(), Some(&(600, 500)));
+        assert!(moves.windows(2).all(|pair| pair[0].0 < pair[1].0 && pair[0].1 <= pair[1].1));
+        assert_eq!(events.len(), moves.len());
+        assert!(events.iter().all(|event| matches!(event, Outgoing::Cursor { human_override: false, .. })));
+        assert!(worker.clock.now <= 1_000 + 100 + PAINT_SETTLE_MS);
+    }
+
+    #[test]
     fn batch_click_is_absolute_and_returns_cursor_with_paint_settle() {
         let mut worker = worker();
         let session_id = start(&mut worker);
@@ -778,7 +854,7 @@ mod tests {
             &mut worker,
             Request::ActBatch { session_id, actions: vec![click(3, 4)] },
         );
-        assert!(events.is_empty());
+        assert!(matches!(events.as_slice(), [Outgoing::Cursor { x: 3, y: 4, human_override: false, .. }]));
         match message {
             Outgoing::Frame(frame) => {
                 assert_eq!((frame.cursor_x, frame.cursor_y), (3, 4));
@@ -848,18 +924,17 @@ mod tests {
         );
         assert!(matches!(message, Outgoing::Frame(_)));
         assert_eq!(
-            worker.pointer.calls,
+            worker.pointer.calls.iter().filter(|call| !matches!(call, PointerCall::Move(..))).cloned().collect::<Vec<_>>(),
             vec![
-                PointerCall::Move(101, 202),
                 PointerCall::Button(MouseButton::Left, ButtonDir::Press),
-                PointerCall::Move(130, 240),
                 PointerCall::Button(MouseButton::Left, ButtonDir::Release),
                 PointerCall::Text("hi".into()),
                 PointerCall::Key("Control+c".into()),
-                PointerCall::Move(108, 209),
                 PointerCall::Scroll(0, -2),
             ]
         );
+        assert!(worker.pointer.calls.contains(&PointerCall::Move(130, 240)));
+        assert_eq!(worker.pointer.cursor, (108, 209));
     }
 
     #[test]

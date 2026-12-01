@@ -119,6 +119,7 @@ const findBinary = Effect.fn("desktop.findBinary")(function* (override: string |
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const executablePath = yield* HostProcess.ExecutablePath;
   const name = executableName(platform);
   const roots = [
     path.resolve(import.meta.dirname, "../../../../native/desktop-worker"),
@@ -126,6 +127,12 @@ const findBinary = Effect.fn("desktop.findBinary")(function* (override: string |
   ];
   const candidates = [
     ...(override === undefined ? [] : [override]),
+    path.resolve(
+      path.dirname(executablePath),
+      platform === "darwin" ? "../Resources" : "resources",
+      "desktop-worker",
+      name,
+    ),
     ...roots.flatMap((root) => [
       path.join(root, "target", "release", name),
       path.join(root, "target", "debug", name),

@@ -100,6 +100,11 @@ describe("DesktopService", () => {
             scripted(calls, (request) => {
               if (request._tag === "List") return { _tag: "Displays", displays: [display] };
               if (request._tag === "Start") return { _tag: "Started", sessionId: 1, display };
+              if (request._tag === "Capture" && request.purpose === 0)
+                return {
+                  _tag: "Frame",
+                  frame: { ...frame(false), width: 160, jpeg: new Uint8Array([9, 8, 7]) },
+                };
               if (request._tag === "Capture")
                 return { _tag: "Frame", frame: frame(captures++ > 0) };
               return new DesktopSessionError({ code: "bad_request", message: request._tag });
@@ -112,12 +117,13 @@ describe("DesktopService", () => {
         assert.equal(first.session.display.x, 100);
         assert.equal(first.frame.activeWindowTitle, "Editor");
         assert.equal(first.frame.imageBase64.length > 0, true);
+        yield* desktop.captureFrame({ sessionId: first.session.sessionId, purpose: "live" });
         const second = yield* desktop.observe({ sessionId: first.session.sessionId });
         assert.equal(second.frame.skipped, true);
         assert.equal(second.frame.imageBase64, first.frame.imageBase64);
         assert.deepEqual(
           calls.map((call) => call._tag),
-          ["List", "Start", "Capture", "Capture"],
+          ["List", "Start", "Capture", "Capture", "Capture"],
         );
         const started = calls[1];
         assert.ok(started && started._tag === "Start");

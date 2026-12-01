@@ -157,7 +157,7 @@ export const makeDesktopService = Effect.fn("desktop.make")(function* (
   const connectionRef = yield* Ref.make<DesktopWorkerConnection | null>(null);
   const sessionRef = yield* Ref.make<LiveSession | null>(null);
   const cacheRef = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
-  const cursors = yield* PubSub.unbounded<DesktopCursorEvent>();
+  const cursors = yield* PubSub.sliding<DesktopCursorEvent>({ capacity: 64, replay: 1 });
   const liveFrames = yield* PubSub.sliding<DesktopFrame>({ capacity: 1, replay: 1 });
   const subscribers = yield* Ref.make(0);
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
@@ -218,11 +218,7 @@ export const makeDesktopService = Effect.fn("desktop.make")(function* (
         Effect.flatMap((capturedAtMs) => {
           const frame = toFrame(event.frame, capturedAtMs);
           return Effect.all(
-            [
-              remember(frame),
-              withSession(frame.sessionId, frame),
-              PubSub.publish(liveFrames, frame),
-            ],
+            [withSession(frame.sessionId, frame), PubSub.publish(liveFrames, frame)],
             { discard: true },
           );
         }),
@@ -313,6 +309,7 @@ export const makeDesktopService = Effect.fn("desktop.make")(function* (
       cursorY: 0,
     };
     yield* Ref.set(sessionRef, session);
+    yield* Ref.set(cacheRef, new Map());
     return asSession(session);
   });
 
@@ -371,6 +368,7 @@ export const makeDesktopService = Effect.fn("desktop.make")(function* (
     const session = yield* requireSession(input.sessionId);
     yield* call({ _tag: "Stop", sessionId: session.numericId }, "Stopped");
     yield* Ref.set(sessionRef, null);
+    yield* Ref.set(cacheRef, new Map());
     return { sessionId: input.sessionId };
   });
 
@@ -380,7 +378,7 @@ export const makeDesktopService = Effect.fn("desktop.make")(function* (
       "Frame",
     );
     const frame = toFrame(captured.frame, yield* Clock.currentTimeMillis);
-    yield* remember(frame);
+    if (purpose === 1) yield* remember(frame);
     yield* withSession(frame.sessionId, frame);
     return frame;
   });

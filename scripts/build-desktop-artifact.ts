@@ -750,6 +750,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "desktop-worker-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -775,6 +776,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "desktop-worker-missing") {
+      return "Windows packaged payload is missing the desktop worker executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1064,7 +1068,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;
+// Prepared server bytecode adds about 40 files to the native/runtime payload.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 128;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -1094,6 +1099,10 @@ export const WSL_RUNTIME_EXTRA_RESOURCES = [
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
 ] as const;
 export const DESKTOP_EXTRA_RESOURCES = [
+  {
+    from: "apps/desktop/prod-resources/desktop-worker",
+    to: "desktop-worker",
+  },
   {
     from: "apps/desktop/prod-resources/cursor-sdk",
     to: "node_modules/@cursor",
@@ -2362,6 +2371,49 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
+const stageDesktopWorker = Effect.fn("stageDesktopWorker")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executableName = input.platform === "win" ? "t3-desktop-worker.exe" : "t3-desktop-worker";
+  const binaries: string[] = [];
+  for (const target of resolveResourceMonitorRustTargets(input.platform, input.arch)) {
+    const command = yield* resolveSpawnCommand("cargo", [
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(input.repoRoot, "native/desktop-worker/Cargo.toml"),
+      "--target",
+      target,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(command.command, command.args, {
+        cwd: input.repoRoot,
+        shell: command.shell,
+      }),
+      { label: `cargo build desktop worker (${target})`, verbose: input.verbose },
+    );
+    binaries.push(
+      path.join(input.repoRoot, "native/desktop-worker/target", target, "release", executableName),
+    );
+  }
+  const destination = path.join(input.stageResourcesDir, "desktop-worker", executableName);
+  yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+  if (binaries.length === 1) yield* fs.copyFile(binaries[0]!, destination);
+  else
+    yield* runCommand(ChildProcess.make("lipo", ["-create", ...binaries, "-output", destination]), {
+      label: "lipo desktop worker universal binary",
+      verbose: input.verbose,
+    });
+  if (input.platform !== "win") yield* fs.chmod(destination, 0o755);
+});
+
 export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2820,7 +2872,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
-    afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
+    // Windows keeps a just-executed image locked; finish editing/signing the EXE before warming it.
+    [platform === "win" ? "afterSign" : "afterPack"]: (yield* Path.Path).join(
+      yield* RepoRoot,
+      "scripts/prepare-server-compile-cache.cjs",
+    ),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
@@ -3485,6 +3541,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
+  if (!(yield* isFile(path.join(resourcesDir, "desktop-worker/t3-desktop-worker.exe")))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "desktop-worker-missing",
+      packagedAppDir,
+      missingFiles: ["desktop-worker/t3-desktop-worker.exe"],
+    });
+  }
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
   const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
@@ -3869,6 +3932,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
   yield* stageResourceMonitor({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageDesktopWorker({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

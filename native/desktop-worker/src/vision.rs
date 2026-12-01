@@ -116,6 +116,12 @@ pub fn prepare_view(
     ruler: bool,
     quality: u8,
 ) -> Result<PreparedView, String> {
+    prepare_view_if_changed(source, purpose, ruler, quality, None)
+}
+
+pub fn prepare_view_if_changed(
+    source: &RgbaImage, purpose: FramePurpose, ruler: bool, quality: u8, previous: Option<u64>,
+) -> Result<PreparedView, String> {
     let (max_width, max_height) = match purpose {
         FramePurpose::Agent => (AGENT_MAX_W, AGENT_MAX_H),
         FramePurpose::Live => (LIVE_MAX_W, LIVE_MAX_H),
@@ -128,6 +134,9 @@ pub fn prepare_view(
     };
     // Hash the scene before the ruler. The ruler is an annotation and must not hide a change.
     let hash = tile_hash(&image);
+    if previous == Some(hash) {
+        return Ok(PreparedView { image, hash, jpeg: Vec::new(), encode_ms: 0 });
+    }
     if ruler && purpose == FramePurpose::Agent {
         draw_ruler(&mut image);
     }
@@ -191,6 +200,20 @@ mod tests {
         assert_eq!(plain.hash, ruled.hash);
         assert_ne!(plain.jpeg, ruled.jpeg);
         assert_eq!(ruled.image.get_pixel(0, 0).0, [20, 20, 20, 255]);
+    }
+
+    #[test]
+    fn unchanged_views_skip_jpeg_encoding() {
+        let source = pattern(64, 64);
+        let first = prepare_view(&source, FramePurpose::Live, false, LIVE_QUALITY).unwrap();
+        let same = prepare_view_if_changed(&source, FramePurpose::Live, false, LIVE_QUALITY, Some(first.hash)).unwrap();
+        assert_eq!(same.hash, first.hash);
+        assert!(same.jpeg.is_empty());
+        assert_eq!(same.encode_ms, 0);
+        let changed = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
+        let next = prepare_view_if_changed(&changed, FramePurpose::Live, false, LIVE_QUALITY, Some(first.hash)).unwrap();
+        assert_ne!(next.hash, first.hash);
+        assert!(next.jpeg.starts_with(&[0xff, 0xd8]));
     }
 
     #[test]

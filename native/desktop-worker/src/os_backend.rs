@@ -13,12 +13,23 @@ mod device {
     use super::*;
     use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
     use xcap::{Monitor, VideoRecorder};
+    use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+
+    struct LatestCapture {
+        image: Arc<Mutex<Option<RgbaImage>>>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl Drop for LatestCapture {
+        fn drop(&mut self) { self.stopped.store(true, Ordering::Relaxed); }
+    }
 
     pub struct OsCapture {
         monitors: Vec<Monitor>,
         recorder: Option<VideoRecorder>,
-        frames: Option<Receiver<xcap::Frame>>,
-        cached: Option<RgbaImage>,
+        latest: Option<LatestCapture>,
         active_id: Option<u32>,
     }
 
@@ -31,8 +42,7 @@ mod device {
             let mut capture = Self {
                 monitors,
                 recorder: None,
-                frames: None,
-                cached: None,
+                latest: None,
                 active_id: None,
             };
             let primary = capture.primary_id()?;
@@ -81,18 +91,40 @@ mod device {
             if let Some(recorder) = self.recorder.take() {
                 let _ = recorder.stop();
             }
-            self.frames = None;
+            self.latest = None;
             let monitor = self
                 .monitors
                 .iter()
                 .find(|monitor| monitor.id().ok() == Some(display_id))
                 .cloned()
                 .ok_or_else(|| format!("display {display_id} missing"))?;
+            // Take the initial image before recording: a blocked frame callback can hold the GPU device lock.
+            let initial = monitor.capture_image().ok();
             let (recorder, frames) = open_recorder(&monitor)?;
+            let latest = LatestCapture {
+                image: Arc::new(Mutex::new(initial)),
+                stopped: Arc::new(AtomicBool::new(false)),
+            };
+            let image = latest.image.clone();
+            let stopped = latest.stopped.clone();
+            // xcap's rendezvous channel must drain continuously, not only when a screenshot is requested.
+            std::thread::spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    match frames.recv_timeout(Duration::from_millis(100)) {
+                        Ok(frame) => {
+                            if let Some(next) = RgbaImage::from_raw(frame.width, frame.height, frame.raw) {
+                                let Ok(mut slot) = image.lock() else { break; };
+                                *slot = Some(next);
+                            }
+                        }
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
             recorder.start().map_err(|err| err.to_string())?;
-            self.cached = monitor.capture_image().ok();
             self.recorder = Some(recorder);
-            self.frames = Some(frames);
+            self.latest = Some(latest);
             self.active_id = Some(display_id);
             Ok(())
         }
@@ -101,14 +133,9 @@ mod device {
             if self.active_id != Some(display_id) {
                 self.watch(display_id)?;
             }
-            if let Some(frames) = &self.frames {
-                while let Ok(frame) = frames.try_recv() {
-                    if let Some(image) = RgbaImage::from_raw(frame.width, frame.height, frame.raw) {
-                        self.cached = Some(image);
-                    }
-                }
-            }
-            self.cached.clone().ok_or_else(|| "capture produced no frame".to_string())
+            let latest = self.latest.as_ref().ok_or_else(|| "capture is not running".to_string())?;
+            latest.image.lock().map_err(|_| "capture frame lock poisoned".to_string())?
+                .clone().ok_or_else(|| "capture produced no frame".to_string())
         }
 
         fn foreground_title(&mut self) -> Option<String> {
