@@ -6,6 +6,7 @@ use crate::protocol::DisplayInfo;
 use crate::session::{ButtonDir, MouseButton, Pointer, SystemClock, Worker};
 use crate::session::Capturer;
 use image::RgbaImage;
+#[cfg(not(windows))]
 use std::sync::mpsc::Receiver;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -14,6 +15,7 @@ mod device {
     use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
     use xcap::{Monitor, VideoRecorder};
     use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+    #[cfg(not(windows))]
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
@@ -85,7 +87,7 @@ mod device {
         }
 
         fn watch(&mut self, display_id: u32) -> Result<(), String> {
-            if self.active_id == Some(display_id) && self.recorder.is_some() {
+            if self.active_id == Some(display_id) && self.latest.is_some() {
                 return Ok(());
             }
             if let Some(recorder) = self.recorder.take() {
@@ -98,6 +100,31 @@ mod device {
                 .find(|monitor| monitor.id().ok() == Some(display_id))
                 .cloned()
                 .ok_or_else(|| format!("display {display_id} missing"))?;
+            #[cfg(windows)]
+            {
+                // GDI also captures monitors on secondary GPUs, where DXGI duplication can fail.
+                let latest = LatestCapture {
+                    image: Arc::new(Mutex::new(Some(monitor.capture_image().map_err(|err| err.to_string())?))),
+                    stopped: Arc::new(AtomicBool::new(false)),
+                };
+                let image = latest.image.clone();
+                let stopped = latest.stopped.clone();
+                std::thread::spawn(move || {
+                    let Some(monitor) = Monitor::all().ok().and_then(|monitors| monitors.into_iter().find(|monitor| monitor.id().ok() == Some(display_id))) else { return; };
+                    while !stopped.load(Ordering::Relaxed) {
+                        if let Ok(next) = monitor.capture_image() {
+                            let Ok(mut slot) = image.lock() else { break; };
+                            *slot = Some(next);
+                        }
+                        std::thread::sleep(Duration::from_millis(16));
+                    }
+                });
+                self.latest = Some(latest);
+                self.active_id = Some(display_id);
+                return Ok(());
+            }
+            #[cfg(not(windows))]
+            {
             // Take the initial image before recording: a blocked frame callback can hold the GPU device lock.
             let initial = monitor.capture_image().ok();
             let (recorder, frames) = open_recorder(&monitor)?;
@@ -127,6 +154,7 @@ mod device {
             self.latest = Some(latest);
             self.active_id = Some(display_id);
             Ok(())
+            }
         }
 
         fn grab(&mut self, display_id: u32) -> Result<RgbaImage, String> {
@@ -143,6 +171,7 @@ mod device {
         }
     }
 
+    #[cfg(not(windows))]
     fn open_recorder(monitor: &Monitor) -> Result<(VideoRecorder, Receiver<xcap::Frame>), String> {
         #[cfg(any(windows, target_os = "macos"))]
         {
